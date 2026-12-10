@@ -1,0 +1,649 @@
+import javax.swing.*;
+import javax.swing.border.EmptyBorder;
+import java.awt.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
+import java.util.*;
+import java.util.List;
+
+public class KrebsCycleQuiz extends JFrame {
+
+    // Модель вопроса
+    static class Question {
+        String category;
+        String text;
+        String moleculeId; // null, если вопрос без картинки соединения
+        String[] options;
+        int correctIndex;
+        String explanation;
+
+        public Question(String category, String text, String moleculeId, String[] options, int correctIndex, String explanation) {
+            this.category = category;
+            this.text = text;
+            this.moleculeId = moleculeId;
+            this.options = options;
+            this.correctIndex = correctIndex;
+            this.explanation = explanation;
+        }
+    }
+
+    private List<Question> questions;
+    private int currentQuestionIndex = 0;
+    private int score = 0;
+    private boolean answeredCurrent = false;
+    private List<String> wrongAnswersLog = new ArrayList<>();
+
+    // UI Компоненты
+    private JLabel headerCategoryLabel;
+    private JLabel progressLabel;
+    private JProgressBar progressBar;
+    private JTextArea questionTextArea;
+    private MoleculeCanvas moleculeCanvas;
+    private JButton[] optionButtons = new JButton[4];
+    private JTextArea explanationArea;
+    private JButton nextButton;
+
+    // Цветовая палитра
+    private final Color BG_COLOR = new Color(244, 247, 250);
+    private final Color CARD_COLOR = Color.WHITE;
+    private final Color PRIMARY_COLOR = new Color(33, 82, 138);
+    private final Color CORRECT_COLOR = new Color(39, 174, 96);
+    private final Color WRONG_COLOR = new Color(214, 48, 49);
+    private final Color NEUTRAL_BTN_COLOR = new Color(236, 240, 245);
+
+    public KrebsCycleQuiz() {
+        setTitle("Биохимия: Интерактивный квиз по Циклу Кребса (40 вопросов)");
+        setSize(900, 740);
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setLocationRelativeTo(null);
+        setResizable(true);
+
+        initQuestions();
+        initUI();
+        loadQuestion(0);
+    }
+
+    private void initUI() {
+        JPanel mainPanel = new JPanel(new BorderLayout(15, 15));
+        mainPanel.setBackground(BG_COLOR);
+        mainPanel.setBorder(new EmptyBorder(20, 25, 20, 25));
+
+        // --- ВЕРХНЯЯ ПАНЕЛЬ (Прогресс и категория) ---
+        JPanel topPanel = new JPanel(new BorderLayout(10, 8));
+        topPanel.setBackground(BG_COLOR);
+
+        headerCategoryLabel = new JLabel("Категория");
+        headerCategoryLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
+        headerCategoryLabel.setForeground(PRIMARY_COLOR);
+
+        progressLabel = new JLabel("Вопрос 1 из 40 | Счёт: 0");
+        progressLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
+        progressLabel.setHorizontalAlignment(SwingConstants.RIGHT);
+
+        JPanel topTextRow = new JPanel(new GridLayout(1, 2));
+        topTextRow.setBackground(BG_COLOR);
+        topTextRow.add(headerCategoryLabel);
+        topTextRow.add(progressLabel);
+
+        progressBar = new JProgressBar(0, questions.size());
+        progressBar.setValue(1);
+        progressBar.setPreferredSize(new Dimension(100, 10));
+        progressBar.setForeground(PRIMARY_COLOR);
+        progressBar.setBackground(new Color(215, 223, 232));
+        progressBar.setBorderPainted(false);
+
+        topPanel.add(topTextRow, BorderLayout.NORTH);
+        topPanel.add(progressBar, BorderLayout.SOUTH);
+        mainPanel.add(topPanel, BorderLayout.NORTH);
+
+        // --- ЦЕНТРАЛЬНАЯ ПАНЕЛЬ (Карточка вопроса + Холст с формулой) ---
+        JPanel centerCard = new JPanel(new BorderLayout(15, 15));
+        centerCard.setBackground(CARD_COLOR);
+        centerCard.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(220, 226, 234), 1),
+                new EmptyBorder(18, 20, 18, 20)
+        ));
+
+        questionTextArea = new JTextArea();
+        questionTextArea.setFont(new Font("SansSerif", Font.BOLD, 18));
+        questionTextArea.setForeground(new Color(30, 39, 46));
+        questionTextArea.setLineWrap(true);
+        questionTextArea.setWrapStyleWord(true);
+        questionTextArea.setEditable(false);
+        questionTextArea.setOpaque(false);
+
+        moleculeCanvas = new MoleculeCanvas();
+        moleculeCanvas.setPreferredSize(new Dimension(420, 210));
+
+        centerCard.add(questionTextArea, BorderLayout.NORTH);
+        centerCard.add(moleculeCanvas, BorderLayout.CENTER);
+
+        // --- ПАНЕЛЬ ВАРИАНТОВ ОТВЕТА ---
+        JPanel optionsPanel = new JPanel(new GridLayout(2, 2, 12, 12));
+        optionsPanel.setBackground(CARD_COLOR);
+
+        for (int i = 0; i < 4; i++) {
+            final int index = i;
+            JButton btn = new JButton();
+            btn.setFont(new Font("SansSerif", Font.PLAIN, 15));
+            btn.setFocusPainted(false);
+            btn.setBackground(NEUTRAL_BTN_COLOR);
+            btn.setForeground(new Color(30, 39, 46));
+            btn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            btn.setPreferredSize(new Dimension(350, 52));
+            btn.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(new Color(200, 208, 218), 1),
+                    new EmptyBorder(8, 14, 8, 14)
+            ));
+            btn.addActionListener(e -> handleAnswer(index));
+            optionButtons[i] = btn;
+            optionsPanel.add(btn);
+        }
+
+        centerCard.add(optionsPanel, BorderLayout.SOUTH);
+        mainPanel.add(centerCard, BorderLayout.CENTER);
+
+        // --- НИЖНЯЯ ПАНЕЛЬ (Пояснение + Кнопка Далее) ---
+        JPanel bottomPanel = new JPanel(new BorderLayout(15, 10));
+        bottomPanel.setBackground(BG_COLOR);
+
+        explanationArea = new JTextArea(3, 40);
+        explanationArea.setFont(new Font("SansSerif", Font.ITALIC, 14));
+        explanationArea.setForeground(new Color(47, 54, 64));
+        explanationArea.setBackground(new Color(235, 243, 252));
+        explanationArea.setLineWrap(true);
+        explanationArea.setWrapStyleWord(true);
+        explanationArea.setEditable(false);
+        explanationArea.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(180, 205, 235), 1),
+                new EmptyBorder(10, 12, 10, 12)
+        ));
+        explanationArea.setVisible(false);
+
+        nextButton = new JButton("Следующий вопрос →");
+        nextButton.setFont(new Font("SansSerif", Font.BOLD, 15));
+        nextButton.setBackground(PRIMARY_COLOR);
+        nextButton.setForeground(Color.WHITE);
+        nextButton.setFocusPainted(false);
+        nextButton.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        nextButton.setPreferredSize(new Dimension(210, 45));
+        nextButton.setVisible(false);
+        nextButton.addActionListener(e -> {
+            currentQuestionIndex++;
+            if (currentQuestionIndex < questions.size()) {
+                loadQuestion(currentQuestionIndex);
+            } else {
+                showFinalResults();
+            }
+        });
+
+        bottomPanel.add(explanationArea, BorderLayout.CENTER);
+        JPanel btnWrapper = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        btnWrapper.setBackground(BG_COLOR);
+        btnWrapper.add(nextButton);
+        bottomPanel.add(btnWrapper, BorderLayout.EAST);
+
+        mainPanel.add(bottomPanel, BorderLayout.SOUTH);
+        setContentPane(mainPanel);
+    }
+
+    private void loadQuestion(int index) {
+        answeredCurrent = false;
+        Question q = questions.get(index);
+
+        headerCategoryLabel.setText(q.category);
+        progressLabel.setText("Вопрос " + (index + 1) + " из " + questions.size() + "  |  Счёт: " + score);
+        progressBar.setValue(index + 1);
+        questionTextArea.setText((index + 1) + ". " + q.text);
+
+        if (q.moleculeId != null) {
+            moleculeCanvas.setMolecule(q.moleculeId);
+            moleculeCanvas.setVisible(true);
+        } else {
+            moleculeCanvas.setVisible(false);
+        }
+
+        String[] prefixes = {"А) ", "Б) ", "В) ", "Г) "};
+        for (int i = 0; i < 4; i++) {
+            optionButtons[i].setText(prefixes[i] + q.options[i]);
+            optionButtons[i].setBackground(NEUTRAL_BTN_COLOR);
+            optionButtons[i].setForeground(new Color(30, 39, 46));
+            optionButtons[i].setEnabled(true);
+        }
+
+        explanationArea.setVisible(false);
+        nextButton.setVisible(false);
+        nextButton.setText(index == questions.size() - 1 ? "Завершить тест ✓" : "Следующий вопрос →");
+
+        revalidate();
+        repaint();
+    }
+
+    private void handleAnswer(int selectedIndex) {
+        if (answeredCurrent) return;
+        answeredCurrent = true;
+
+        Question q = questions.get(currentQuestionIndex);
+        boolean isCorrect = (selectedIndex == q.correctIndex);
+
+        if (isCorrect) {
+            score++;
+            optionButtons[selectedIndex].setBackground(CORRECT_COLOR);
+            optionButtons[selectedIndex].setForeground(Color.WHITE);
+        } else {
+            optionButtons[selectedIndex].setBackground(WRONG_COLOR);
+            optionButtons[selectedIndex].setForeground(Color.WHITE);
+            optionButtons[q.correctIndex].setBackground(CORRECT_COLOR);
+            optionButtons[q.correctIndex].setForeground(Color.WHITE);
+            wrongAnswersLog.add("• Вопрос " + (currentQuestionIndex + 1) + ": " + q.text +
+                    "\n   Ваш ответ: " + q.options[selectedIndex] + " | Верно: " + q.options[q.correctIndex]);
+        }
+
+        progressLabel.setText("Вопрос " + (currentQuestionIndex + 1) + " из " + questions.size() + "  |  Счёт: " + score);
+        explanationArea.setText((isCorrect ? "✓ Верно! " : "✗ Ошибка. ") + q.explanation);
+        explanationArea.setVisible(true);
+        nextButton.setVisible(true);
+    }
+
+    private void showFinalResults() {
+        double percent = (score * 100.0) / questions.size();
+        String rank;
+        if (percent >= 90) rank = "Магистр биохимии (Уровень: Ханс Кребс)!";
+        else if (percent >= 75) rank = "Отличный результат! Вы уверенно знаете метаболизм.";
+        else if (percent >= 50) rank = "Хорошая база, но стоит повторить ферменты и структуры.";
+        else rank = "Рекомендуется освежить цикл трикарбоновых кислот!";
+
+        StringBuilder report = new StringBuilder();
+        report.append(String.format("Ваш итоговый результат: %d из %d (%.1f%%)\n%s\n\n", score, questions.size(), percent, rank));
+
+        if (!wrongAnswersLog.isEmpty()) {
+            report.append("Разбор допущенных ошибок:\n");
+            for (String item : wrongAnswersLog) {
+                report.append(item).append("\n\n");
+            }
+        } else {
+            report.append("Идеальное прохождение! Ни одной ошибки!");
+        }
+
+        JTextArea resultArea = new JTextArea(report.toString());
+        resultArea.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        resultArea.setEditable(false);
+        resultArea.setLineWrap(true);
+        resultArea.setWrapStyleWord(true);
+        JScrollPane scrollPane = new JScrollPane(resultArea);
+        scrollPane.setPreferredSize(new Dimension(650, 420));
+
+        Object[] choices = {"Пройти заново (перемешать)", "Выйти"};
+        int choice = JOptionPane.showOptionDialog(
+                this,
+                scrollPane,
+                "Результаты квиза по циклу Кребса",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.INFORMATION_MESSAGE,
+                null,
+                choices,
+                choices[0]
+        );
+
+        if (choice == JOptionPane.YES_OPTION) {
+            Collections.shuffle(questions);
+            currentQuestionIndex = 0;
+            score = 0;
+            wrongAnswersLog.clear();
+            loadQuestion(0);
+        } else {
+            System.exit(0);
+        }
+    }
+
+    // =========================================================================
+    // ХОЛСТ ДЛЯ ПРОГРАММНОЙ ОТРИСОВКИ ХИМИЧЕСКИХ СТРУКТУР ЦИКЛА КРЕБСА
+    // =========================================================================
+    static class MoleculeCanvas extends JPanel {
+        private String moleculeId = "";
+
+        public MoleculeCanvas() {
+            setBackground(new Color(250, 252, 255));
+            setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(new Color(205, 218, 235), 1, true),
+                    new EmptyBorder(10, 10, 10, 10)
+            ));
+        }
+
+        public void setMolecule(String moleculeId) {
+            this.moleculeId = moleculeId;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            if (moleculeId == null || moleculeId.isEmpty()) return;
+
+            Graphics2D g2 = (Graphics2D) g;
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+            int cx = getWidth() / 2;
+            int cy = getHeight() / 2;
+
+            // Бейдж в углу
+            g2.setFont(new Font("SansSerif", Font.BOLD, 11));
+            g2.setColor(new Color(120, 135, 155));
+            g2.drawString("СТРУКТУРНАЯ ФОРМУЛА СОЕДИНЕНИЯ:", 14, 20);
+
+            g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            Font chemFont = new Font("Monospaced", Font.BOLD, 16);
+            Font smallChem = new Font("Monospaced", Font.BOLD, 13);
+            g2.setFont(chemFont);
+
+            Color cCarbon = new Color(34, 47, 62);
+            Color cOxygen = new Color(214, 48, 49);
+            Color cSulfur = new Color(211, 132, 0);
+            Color cHighlight = new Color(9, 132, 227);
+
+            switch (moleculeId) {
+                case "ACETYL_COA":
+                    // CH3 - C(=O) ~ S - CoA
+                    drawText(g2, "H₃C", cx - 110, cy + 15, cCarbon);
+                    drawBond(g2, cx - 72, cy + 10, cx - 35, cy + 10, cCarbon);
+                    drawText(g2, "C", cx - 28, cy + 15, cCarbon);
+                    drawDoubleBond(g2, cx - 23, cy - 3, cx - 23, cy - 38, cOxygen);
+                    drawText(g2, "O", cx - 29, cy - 44, cOxygen);
+                    // Тиоэфирная волнистая/макроэргическая связь
+                    g2.setColor(cSulfur);
+                    g2.drawString("~", cx - 12, cy + 15);
+                    drawText(g2, "S — CoA", cx + 5, cy + 15, cSulfur);
+                    drawBadge(g2, "Макроэргическая тиоэфирная связь (C₂-остаток)", cx, cy + 68);
+                    break;
+
+                case "CITRATE":
+                    // HOOC - CH2 - C(OH)(COOH) - CH2 - COOH
+                    drawText(g2, "CH₂ — COOH", cx - 25, cy - 42, cCarbon);
+                    drawBond(g2, cx - 20, cy - 35, cx - 20, cy - 5, cCarbon);
+                    drawText(g2, "HO — C — COOH", cx - 78, cy + 12, cOxygen);
+                    drawBond(g2, cx - 20, cy + 18, cx - 20, cy + 48, cCarbon);
+                    drawText(g2, "CH₂ — COOH", cx - 25, cy + 62, cCarbon);
+                    drawBadge(g2, "Трикарбоновая кислота (C₆), третичный спирт", cx, cy + 92);
+                    break;
+
+                case "CIS_ACONITATE":
+                    // HOOC - CH = C(COOH) - CH2 - COOH
+                    drawText(g2, "HOOC — CH", cx - 125, cy - 15, cCarbon);
+                    drawDoubleBond(g2, cx - 30, cy - 20, cx + 10, cy - 20, cHighlight);
+                    drawText(g2, "C — CH₂ — COOH", cx + 16, cy - 15, cCarbon);
+                    drawBond(g2, cx + 21, cy - 8, cx + 21, cy + 25, cCarbon);
+                    drawText(g2, "COOH", cx + 2, cy + 43, cOxygen);
+                    drawBadge(g2, "Ненасыщенный интермедиат (C₆) с двойной связью", cx, cy + 82);
+                    break;
+
+                case "ISOCITRATE":
+                    // HOOC - CH(OH) - CH(COOH) - CH2 - COOH
+                    drawText(g2, "HO — CH — COOH", cx - 75, cy - 42, cOxygen);
+                    drawBond(g2, cx - 20, cy - 35, cx - 20, cy - 5, cCarbon);
+                    drawText(g2, "CH — COOH", cx - 25, cy + 12, cCarbon);
+                    drawBond(g2, cx - 20, cy + 18, cx - 20, cy + 48, cCarbon);
+                    drawText(g2, "CH₂ — COOH", cx - 25, cy + 62, cCarbon);
+                    drawBadge(g2, "Изомер цитрата (C₆), вторичный спирт (способен окисляться)", cx, cy + 92);
+                    break;
+
+                case "OXALOSUCCINATE":
+                    // HOOC - C(=O) - CH(COOH) - CH2 - COOH
+                    drawText(g2, "O = C — COOH", cx - 63, cy - 42, cOxygen);
+                    drawBond(g2, cx - 20, cy - 35, cx - 20, cy - 5, cCarbon);
+                    drawText(g2, "CH — COOH", cx - 25, cy + 12, cCarbon);
+                    drawBond(g2, cx - 20, cy + 18, cx - 20, cy + 48, cCarbon);
+                    drawText(g2, "CH₂ — COOH", cx - 25, cy + 62, cCarbon);
+                    drawBadge(g2, "Нестабильный β-кетотрикарбоновый интермедиат (C₆)", cx, cy + 92);
+                    break;
+
+                case "ALPHA_KETOGLUTARATE":
+                    // HOOC - C(=O) - CH2 - CH2 - COOH
+                    drawText(g2, "HOOC — C — CH₂ — CH₂ — COOH", cx - 140, cy + 12, cCarbon);
+                    drawDoubleBond(g2, cx - 64, cy - 4, cx - 64, cy - 36, cOxygen);
+                    drawText(g2, "O", cx - 69, cy - 42, cOxygen);
+                    drawBadge(g2, "α-Кетодикарбоновая кислота (C₅)", cx, cy + 65);
+                    break;
+
+                case "SUCCINYL_COA":
+                    // HOOC - CH2 - CH2 - C(=O) ~ S - CoA
+                    drawText(g2, "HOOC — CH₂ — CH₂ — C ~ S — CoA", cx - 155, cy + 12, cCarbon);
+                    drawDoubleBond(g2, cx + 32, cy - 4, cx + 32, cy - 36, cOxygen);
+                    drawText(g2, "O", cx + 27, cy - 42, cOxygen);
+                    drawBadge(g2, "C₄-производное с макроэргической связью", cx, cy + 65);
+                    break;
+
+                case "SUCCINATE":
+                    // HOOC - CH2 - CH2 - COOH
+                    drawText(g2, "HOOC — CH₂ — CH₂ — COOH", cx - 125, cy + 5, cCarbon);
+                    drawBadge(g2, "Симметричная дикарбоновая кислота (C₄)", cx, cy + 60);
+                    break;
+
+                case "FUMARATE":
+                    // Транс-HOOC - CH = CH - COOH
+                    drawText(g2, "HOOC", cx - 115, cy - 18, cOxygen);
+                    drawBond(g2, cx - 65, cy - 22, cx - 30, cy - 5, cCarbon);
+                    drawText(g2, "CH", cx - 26, cy - 2, cCarbon);
+                    drawDoubleBond(g2, cx - 2, cy - 6, cx + 32, cy + 12, cHighlight);
+                    drawText(g2, "CH", cx + 36, cy + 20, cCarbon);
+                    drawBond(g2, cx + 60, cy + 18, cx + 92, cy + 32, cCarbon);
+                    drawText(g2, "COOH", cx + 96, cy + 38, cOxygen);
+                    drawBadge(g2, "Транс-ненасыщенная дикарбоновая кислота (C₄)", cx, cy + 75);
+                    break;
+
+                case "MALATE":
+                    // HOOC - CH(OH) - CH2 - COOH
+                    drawText(g2, "HOOC — CH — CH₂ — COOH", cx - 125, cy + 12, cCarbon);
+                    drawBond(g2, cx - 44, cy - 4, cx - 44, cy - 34, cOxygen);
+                    drawText(g2, "OH", cx - 53, cy - 40, cOxygen);
+                    drawBadge(g2, "Гидроксидикарбоновая кислота (C₄)", cx, cy + 65);
+                    break;
+
+                case "OXALOACETATE":
+                    // HOOC - C(=O) - CH2 - COOH
+                    drawText(g2, "HOOC — C — CH₂ — COOH", cx - 120, cy + 12, cCarbon);
+                    drawDoubleBond(g2, cx - 44, cy - 4, cx - 44, cy - 34, cOxygen);
+                    drawText(g2, "O", cx - 49, cy - 40, cOxygen);
+                    drawBadge(g2, "Кетодикарбоновая кислота (C₄), акцептор ацетила", cx, cy + 65);
+                    break;
+
+                case "PYRUVATE":
+                    // CH3 - C(=O) - COOH
+                    drawText(g2, "H₃C — C — COOH", cx - 80, cy + 12, cCarbon);
+                    drawDoubleBond(g2, cx - 22, cy - 4, cx - 22, cy - 34, cOxygen);
+                    drawText(g2, "O", cx - 27, cy - 40, cOxygen);
+                    drawBadge(g2, "Конечный продукт гликолиза (C₃), предшественник ацетил-КоА", cx, cy + 65);
+                    break;
+            }
+        }
+
+        private void drawText(Graphics2D g2, String text, int x, int y, Color color) {
+            g2.setColor(color);
+            g2.drawString(text, x, y);
+        }
+
+        private void drawBond(Graphics2D g2, int x1, int y1, int x2, int y2, Color color) {
+            g2.setColor(color);
+            g2.draw(new Line2D.Double(x1, y1, x2, y2));
+        }
+
+        private void drawDoubleBond(Graphics2D g2, int x1, int y1, int x2, int y2, Color color) {
+            g2.setColor(color);
+            if (Math.abs(x1 - x2) < 5) { // Вертикальная двойная связь
+                g2.draw(new Line2D.Double(x1 - 3, y1, x2 - 3, y2));
+                g2.draw(new Line2D.Double(x1 + 3, y1, x2 + 3, y2));
+            } else { // Горизонтальная или наклонная двойная связь
+                g2.draw(new Line2D.Double(x1, y1 - 3, x2, y2 - 3));
+                g2.draw(new Line2D.Double(x1, y1 + 3, x2, y2 + 3));
+            }
+        }
+
+        private void drawBadge(Graphics2D g2, String hint, int cx, int y) {
+            Font prev = g2.getFont();
+            g2.setFont(new Font("SansSerif", Font.ITALIC, 12));
+            g2.setColor(new Color(100, 115, 135));
+            FontMetrics fm = g2.getFontMetrics();
+            int w = fm.stringWidth(hint);
+            g2.drawString(hint, cx - w / 2, y);
+            g2.setFont(prev);
+        }
+    }
+
+    // =========================================================================
+    // БАЗА ИЗ 40 ВОПРОСОВ ПО ЦИКЛУ КРЕБСА
+    // =========================================================================
+    private void initQuestions() {
+        questions = new ArrayList<>();
+
+        // --- ЧАСТЬ 1: УГАДАЙ СОЕДИНЕНИЕ ПО КАРТИНКЕ (12 вопросов) ---
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какое соединение изображено на схеме? Оно вступает в цикл Кребса, передавая двухуглеродный остаток.",
+                "ACETYL_COA",
+                new String[]{"Сукцинил-КоА", "Ацетил-КоА", "Малонил-КоА", "Пируват"},
+                1,
+                "Ацетил-КоА (CH₃-CO~SCoA) содержит двухуглеродный ацетильный остаток, связанный с коферментом А макроэргической тиоэфирной связью."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какое соединение образуется первым при конденсации ацетил-КоА и оксалоацетата?",
+                "CITRATE",
+                new String[]{"Изоцитрат", "Цитрат (лимонная кислота)", "Цис-аконитат", "Сукцинат"},
+                1,
+                "Цитрат — трёхосновная карбоновая кислота (C₆) с третичной спиртовой группой при центральном атоме углерода."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какой промежуточный интермедиат реакции изомеризации цитрата в изоцитрат показан на рисунке?",
+                "CIS_ACONITATE",
+                new String[]{"Фумарат", "Цис-аконитат", "Оксалосукцинат", "Малат"},
+                1,
+                "Цис-аконитат образуется при дегидратации цитрата ферментом аконитазой и остаётся связанным в его активном центре."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Назовите это соединение. В отличие от своего изомера, оно способно подвергаться окислению.",
+                "ISOCITRATE",
+                new String[]{"Цитрат", "Изоцитрат", "Альфа-кетоглутарат", "L-Малат"},
+                1,
+                "Изоцитрат содержит вторичную спиртовую группу (-CH-OH), которую легко окислить до кетогруппы (в отличие от третичного спирта в цитрате)."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какой нестабильный промежуточный продукт возникает в активном центре изоцитратдегидрогеназы перед декарбоксилированием?",
+                "OXALOSUCCINATE",
+                new String[]{"Оксалосукцинат", "Оксалоацетат", "Сукцинил-КоА", "Цис-аконитат"},
+                0,
+                "Оксалосукцинат (щавелевоянтарная кислота) — β-кетокислота, которая спонтанно теряет CO₂ с образованием α-кетоглутарата."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Определите это пятиуглеродное соединение — ключевой узел связи цикла Кребса с обменом аминокислот (глутамата).",
+                "ALPHA_KETOGLUTARATE",
+                new String[]{"Оксалоацетат", "Сукцинат", "Альфа-кетоглутарат", "Пируват"},
+                2,
+                "α-Кетоглутарат (C₅) образуется после первого окислительного декарбоксилирования и служит акцептором аминогрупп в реакциях трансаминирования."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какое соединение изображено на рисунке? Разрыв его связи обеспечивает синтез ГТФ/АТФ на субстратном уровне.",
+                "SUCCINYL_COA",
+                new String[]{"Ацетил-КоА", "Сукцинил-КоА", "Малонил-КоА", "Бутирил-КоА"},
+                1,
+                "Сукцинил-КоА — единственный интермедиат собственно цикла Кребса, содержащий кофермент А и макроэргическую тиоэфирную связь."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какая симметричная дикарбоновая кислота изображена на схеме?",
+                "SUCCINATE",
+                new String[]{"Малонат", "Сукцинат (янтарная кислота)", "Фумарат", "Глутарат"},
+                1,
+                "Сукцинат (HOOC-CH₂-CH₂-COOH) имеет два эквивалентных метиленовых звена и окисляется сукцинатдегидрогеназой."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какое соединение с транс-двойной связью образуется при ФАД-зависимом окислении сукцината?",
+                "FUMARATE",
+                new String[]{"Малеат (цис-изомер)", "Фумарат (транс-изомер)", "Цис-аконитат", "Оксалоацетат"},
+                1,
+                "Фумарат — строго транс-изомер бутендиовой кислоты. Фермент фумараза стереоспецифичен и не работает с цис-изомером (малеатом)."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какое соединение образуется при присоединении молекулы воды по двойной связи фумарата?",
+                "MALATE",
+                new String[]{"L-Малат (яблочная кислота)", "Изоцитрат", "Лактат", "Оксалоацетат"},
+                0,
+                "Фумараза катализирует стереоспецифическую гидратацию фумарата с образованием исключительно L-стереоизомера малата."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Назовите это четырёхуглеродное соединение, регенерация которого замыкает цикл Кребса.",
+                "OXALOACETATE",
+                new String[]{"Пируват", "Альфа-кетоглутарат", "Оксалоацетат (ЩУК)", "Ацетоацетат"},
+                2,
+                "Оксалоацетат (щавелевоуксусная кислота, C₄) образуется на последнем этапе при окислении L-малата и вновь связывает ацетил-КоА."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ I: Определение соединения по формуле",
+                "Какое соединение на картинке служит главным мостиком между гликолизом и циклом Кребса?",
+                "PYRUVATE",
+                new String[]{"Лактат", "Пируват (пировиноградная кислота)", "Оксалоацетат", "Ацетальдегид"},
+                1,
+                "Пируват (CH₃-CO-COOH) транспортируется в матрикс митохондрий и превращается в ацетил-КоА пируватдегидрогеназным комплексом."
+        ));
+
+        // --- ЧАСТЬ 2: ФЕРМЕНТЫ ЦИКЛА КРЕБСА (15 вопросов) ---
+        questions.add(new Question(
+                "ЧАСТЬ II: Ферменты цикла Кребса",
+                "Какой фермент катализирует конденсацию ацетил-КоА и оксалоацетата с образованием цитрата?",
+                null,
+                new String[]{"Цитратлиаза", "Цитратсинтаза", "Аконитаза", "Цитратдегидрогеназа"},
+                1,
+                "Цитратсинтаза (конденсирующий фермент) катализирует необратимую реакцию синтеза цитрата за счёт энергии гидролиза тиоэфирной связи ацетил-КоА."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ II: Ферменты цикла Кребса",
+                "Какой кофактор содержится в активном центре аконитазы и участвует в дегидратации/гидратации цитрата?",
+                null,
+                new String[]{"Гем b", "Железосерный кластер [4Fe-4S]", "Биотин", "Пиридоксальфосфат"},
+                1,
+                "Аконитаза — железосерный белок с кластером [4Fe-4S], который координирует OH-группу субстрата, но не участвует в переносе электронов."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ II: Ферменты цикла Кребса",
+                "Какой фермент цикла Кребса катализирует первое окислительное декарбоксилирование (образование первого НАДН и CO₂)?",
+                null,
+                new String[]{"Альфа-кетоглутаратдегидрогеназа", "Изоцитратдегидрогеназа", "Малатдегидрогеназа", "Пируватдегидрогеназа"},
+                1,
+                "НАД⁺-зависимая изоцитратдегидрогеназа окисляет изоцитрат до оксалосукцината и декарбоксилирует его до α-кетоглутарата."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ II: Ферменты цикла Кребса",
+                "Сколько коферментов необходимо для работы α-кетоглутаратдегидрогеназного комплекса (как и пируватдегидрогеназного)?",
+                null,
+                new String[]{"2 (НАД⁺ и ФАД)", "3 (ТПФ, НАД⁺ и КоА)", "5 (ТПФ, липоевая кислота, КоА-SH, ФАД, НАД⁺)", "1 (только ФАД)"},
+                2,
+                "Мультиферментный комплекс использует 5 коферментов: тиаминпирофосфат (B₁), липоамид, КоА-SH (B₅), ФАД (B₂) и НАД⁺ (B₃/PP)."
+        ));
+
+        questions.add(new Question(
+                "ЧАСТЬ II: Ферменты цикла Кребса",
+                "Какой единственный фермент цикла Кребса встроен во внутреннюю мембрану митохондрий (являясь Комплексом II дыхательной цепи)?",
+                null,
+                new String[]{"Цитратсинтаза", "Сукцинатдегидрогеназа", "Фумараза", "Сукцинил-КоА-синтетаза"},
+                1,
